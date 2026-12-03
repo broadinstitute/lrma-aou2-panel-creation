@@ -19,7 +19,7 @@ workflow GLIMPSE2Concordance {
     }
 
     # Cromwell runs nested scatters as implicit sub-workflows and fails to pass an unset
-    # optional into them, so carry the optional file as a (possibly empty) array instead.
+    # optional into them. Carry it as an array holding zero or one file instead.
     Array[File] sample_map_files = select_all([sample_map])
 
     Array[String] trh_bins = ["outTRH", "inTRH"]
@@ -167,7 +167,7 @@ task FilterAndConcordance {
         String region
         String output_prefix
         Float info_threshold = 0.5
-        Array[File] sample_map_files = []
+        Array[File] sample_map_files    # zero or one file for --samples
 
         RuntimeAttr? runtime_attr_override
     }
@@ -193,6 +193,10 @@ task FilterAndConcordance {
 
         echo "Filtering with: $TRH_EXP & $LEN_EXP"
 
+        # Optional --samples file (imputed ID, optionally followed by panel ID).
+        # The array is never interpolated directly: Cromwell cannot do that when it is empty.
+        SAMPLES_ARG="~{if length(sample_map_files) > 0 then "--samples " + sample_map_files[0] else ""}"
+
         # 1. Unfiltered and GP>0.9 Evaluations
         bcftools view ~{annotated_bcf} \
             -i "$TRH_EXP & $LEN_EXP" \
@@ -212,7 +216,7 @@ task FilterAndConcordance {
             --bins 0.00001 0.00002 0.00005 0.0001 0.0002 0.0005 0.001 0.002 0.005 0.01 0.02 0.05 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.95 0.99 0.995 0.999 1.0 \
             --input ~{output_prefix}.concordance-input.txt \
             --threads $(nproc) \
-            ~{sep=" " prefix("--samples ", sample_map_files)} \
+            $SAMPLES_ARG \
             --output ~{output_prefix}.concordance-result
 
         # 2. INFO Evaluations
@@ -231,7 +235,7 @@ task FilterAndConcordance {
             --bins 0.00001 0.00002 0.00005 0.0001 0.0002 0.0005 0.001 0.002 0.005 0.01 0.02 0.05 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.95 0.99 0.995 0.999 1.0 \
             --input ~{output_prefix}.INFO.concordance-input.txt \
             --threads $(nproc) \
-            ~{sep=" " prefix("--samples ", sample_map_files)} \
+            $SAMPLES_ARG \
             --output ~{output_prefix}.INFO.concordance-result
     >>>
 
