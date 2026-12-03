@@ -66,26 +66,41 @@ workflow VcfdistEvaluation {
 
     scatter (j in range(length(vcfdist_bed_files))) {
         scatter (i in range(length(eval_sample_names))) {
-            call Vcfdist { input:
-                sample_name = eval_sample_names[i],
-                eval_vcf = SubsetSampleFromVcfEval.single_sample_vcf[i],
-                truth_vcf = SubsetSampleFromVcfTruth.single_sample_vcf[i],
-                bed_file = vcfdist_bed_files[j],
-                reference_fasta = reference_fasta,
-                extra_args = vcfdist_extra_args,
-                machine_type = vcfdist_machine_type
+            # Cromwell rejects an optional value for predefinedMachineType, so the predefined-VM
+            # variant is a separate task that is only called when vcfdist_machine_type is set
+            if (defined(vcfdist_machine_type)) {
+                call VcfdistPredefined { input:
+                    sample_name = eval_sample_names[i],
+                    eval_vcf = SubsetSampleFromVcfEval.single_sample_vcf[i],
+                    truth_vcf = SubsetSampleFromVcfTruth.single_sample_vcf[i],
+                    bed_file = vcfdist_bed_files[j],
+                    reference_fasta = reference_fasta,
+                    extra_args = vcfdist_extra_args,
+                    machine_type = select_first([vcfdist_machine_type])
+                }
             }
+            if (!defined(vcfdist_machine_type)) {
+                call Vcfdist { input:
+                    sample_name = eval_sample_names[i],
+                    eval_vcf = SubsetSampleFromVcfEval.single_sample_vcf[i],
+                    truth_vcf = SubsetSampleFromVcfTruth.single_sample_vcf[i],
+                    bed_file = vcfdist_bed_files[j],
+                    reference_fasta = reference_fasta,
+                    extra_args = vcfdist_extra_args
+                }
+            }
+            VcfdistOutputs vcfdist_outputs = select_first([VcfdistPredefined.outputs, Vcfdist.outputs])
         }
     }
 
     call SummarizeEvaluations { input:
         labels_per_vcf = labels_per_stratification,
-        vcfdist_outputs_per_vcf_and_sample = Vcfdist.outputs
+        vcfdist_outputs_per_vcf_and_sample = vcfdist_outputs
     }
 
     output {
         # stratification x sample
-        Array[Array[VcfdistOutputs]] vcfdist_summary = Vcfdist.outputs
+        Array[Array[VcfdistOutputs]] vcfdist_summary = vcfdist_outputs
         File evaluation_summary_tsv = SummarizeEvaluations.evaluation_summary_tsv
     }
 }
@@ -175,7 +190,6 @@ task Vcfdist {
         File reference_fasta
         String? extra_args
         Int verbosity = 1
-        String? machine_type    # predefined machine type, e.g. "c3d-highmem-4"; overrides cpu and memory when set
         
         RuntimeAttr? runtime_attr_override
     }
@@ -224,7 +238,75 @@ task Vcfdist {
     }
     RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
     runtime {
-        # when machine_type is set, predefinedMachineType overrides cpu and memory below; when unset, it is omitted
+        cpu:                    select_first([runtime_attr.cpu_cores,         default_attr.cpu_cores])
+        memory:                 select_first([runtime_attr.mem_gb,            default_attr.mem_gb]) + " GiB"
+        disks: "local-disk " +  select_first([runtime_attr.disk_gb,           default_attr.disk_gb]) + " " + select_first([runtime_attr.disk_type, default_attr.disk_type])
+        bootDiskSizeGb:         select_first([runtime_attr.boot_disk_gb,      default_attr.boot_disk_gb])
+        preemptible:            select_first([runtime_attr.preemptible_tries, default_attr.preemptible_tries])
+        maxRetries:             select_first([runtime_attr.max_retries,       default_attr.max_retries])
+        docker:                 select_first([runtime_attr.docker,            default_attr.docker])
+    }
+}
+
+# Same as Vcfdist, but runs on a predefined machine type (which overrides cpu and memory)
+task VcfdistPredefined {
+    input {
+        String sample_name
+        File eval_vcf
+        File truth_vcf
+        File bed_file
+        File reference_fasta
+        String? extra_args
+        Int verbosity = 1
+        String machine_type     # predefined machine type, e.g. "c3d-highmem-4"
+        
+        RuntimeAttr? runtime_attr_override
+    }
+
+    Int disk_gb = 3 * ceil(size([eval_vcf, truth_vcf, reference_fasta], "GiB"))
+
+    command <<<
+        set -euxo pipefail
+
+        vcfdist \
+            ~{eval_vcf} \
+            ~{truth_vcf} \
+            ~{reference_fasta} \
+            -b ~{bed_file} \
+            -v ~{verbosity} \
+            ~{extra_args}
+
+        for tsv in $(ls *.tsv); do mv $tsv ~{sample_name}.$tsv; done
+        mv summary.vcf ~{sample_name}.summary.vcf
+    >>>
+
+    output {
+        VcfdistOutputs outputs = {
+            "summary_vcf": "~{sample_name}.summary.vcf",
+            "precision_recall_summary_tsv": "~{sample_name}.precision-recall-summary.tsv",
+            "precision_recall_tsv": "~{sample_name}.precision-recall.tsv",
+            "query_tsv": "~{sample_name}.query.tsv",
+            "truth_tsv": "~{sample_name}.truth.tsv",
+            "phasing_summary_tsv": "~{sample_name}.phasing-summary.tsv",
+            "switchflips_tsv": "~{sample_name}.switchflips.tsv",
+            "superclusters_tsv": "~{sample_name}.superclusters.tsv",
+            "phase_blocks_tsv": "~{sample_name}.phase-blocks.tsv"
+        }
+    }
+
+    #########################
+    RuntimeAttr default_attr = object {
+        cpu_cores:          1,
+        mem_gb:             16,
+        disk_gb:            disk_gb,
+        boot_disk_gb:       10,
+        disk_type:          "SSD",
+        preemptible_tries:  2,
+        max_retries:        1,
+        docker:             "timd1/vcfdist:v2.6.4"
+    }
+    RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
+    runtime {
         predefinedMachineType:  machine_type
         cpu:                    select_first([runtime_attr.cpu_cores,         default_attr.cpu_cores])
         memory:                 select_first([runtime_attr.mem_gb,            default_attr.mem_gb]) + " GiB"
