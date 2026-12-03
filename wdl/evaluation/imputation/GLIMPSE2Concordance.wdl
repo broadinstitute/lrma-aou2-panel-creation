@@ -18,6 +18,10 @@ workflow GLIMPSE2Concordance {
         File? sample_map
     }
 
+    # Cromwell runs nested scatters as implicit sub-workflows and fails to pass an unset
+    # optional into them, so carry the optional file as a (possibly empty) array instead.
+    Array[File] sample_map_files = select_all([sample_map])
+
     Array[String] trh_bins = ["outTRH", "inTRH"]
     Array[String] length_bins = ["SV_DEL", "DEL", "SNP", "INS", "SV_INS"]
 
@@ -41,7 +45,7 @@ workflow GLIMPSE2Concordance {
                     trh_bin = trh_bin,
                     length_bin = length_bin,
                     region = regions[idx],
-                    sample_map = sample_map,
+                    sample_map_files = sample_map_files,
                     output_prefix = output_prefix + "." + regions[idx] + "." + trh_bin + "." + length_bin,
                     info_threshold = info_threshold
                 }
@@ -163,7 +167,7 @@ task FilterAndConcordance {
         String region
         String output_prefix
         Float info_threshold = 0.5
-        File? sample_map
+        Array[File] sample_map_files = []
 
         RuntimeAttr? runtime_attr_override
     }
@@ -208,7 +212,7 @@ task FilterAndConcordance {
             --bins 0.00001 0.00002 0.00005 0.0001 0.0002 0.0005 0.001 0.002 0.005 0.01 0.02 0.05 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.95 0.99 0.995 0.999 1.0 \
             --input ~{output_prefix}.concordance-input.txt \
             --threads $(nproc) \
-            ~{"--samples " + sample_map} \
+            ~{sep=" " prefix("--samples ", sample_map_files)} \
             --output ~{output_prefix}.concordance-result
 
         # 2. INFO Evaluations
@@ -227,7 +231,7 @@ task FilterAndConcordance {
             --bins 0.00001 0.00002 0.00005 0.0001 0.0002 0.0005 0.001 0.002 0.005 0.01 0.02 0.05 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.95 0.99 0.995 0.999 1.0 \
             --input ~{output_prefix}.INFO.concordance-input.txt \
             --threads $(nproc) \
-            ~{"--samples " + sample_map} \
+            ~{sep=" " prefix("--samples ", sample_map_files)} \
             --output ~{output_prefix}.INFO.concordance-result
     >>>
 
