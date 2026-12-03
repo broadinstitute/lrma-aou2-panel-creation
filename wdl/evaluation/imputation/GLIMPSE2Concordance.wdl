@@ -11,6 +11,11 @@ workflow GLIMPSE2Concordance {
         Array[String] regions
         String output_prefix
         Float info_threshold = 0.5
+
+        # Optional file for GLIMPSE2_concordance --samples (requires GLIMPSE2 >= v2.1.0).
+        # One sample per line: imputed sample ID, optionally followed by the panel
+        # (validation) sample ID it is compared against. Only listed samples are evaluated.
+        File? sample_map
     }
 
     Array[String] trh_bins = ["outTRH", "inTRH"]
@@ -36,6 +41,7 @@ workflow GLIMPSE2Concordance {
                     trh_bin = trh_bin,
                     length_bin = length_bin,
                     region = regions[idx],
+                    sample_map = sample_map,
                     output_prefix = output_prefix + "." + regions[idx] + "." + trh_bin + "." + length_bin,
                     info_threshold = info_threshold
                 }
@@ -157,6 +163,7 @@ task FilterAndConcordance {
         String region
         String output_prefix
         Float info_threshold = 0.5
+        File? sample_map
 
         RuntimeAttr? runtime_attr_override
     }
@@ -190,7 +197,7 @@ task FilterAndConcordance {
 
         echo "~{region} ~{panel_vcf} ~{panel_vcf} ~{output_prefix}.bcf" > ~{output_prefix}.concordance-input.txt
 
-        wget https://github.com/odelaneau/GLIMPSE/releases/download/v2.0.1/GLIMPSE2_concordance_static
+        wget https://github.com/odelaneau/GLIMPSE/releases/download/v2.1.0/GLIMPSE2_concordance_static
         chmod +x GLIMPSE2_concordance_static
 
         ./GLIMPSE2_concordance_static \
@@ -201,6 +208,7 @@ task FilterAndConcordance {
             --bins 0.00001 0.00002 0.00005 0.0001 0.0002 0.0005 0.001 0.002 0.005 0.01 0.02 0.05 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.95 0.99 0.995 0.999 1.0 \
             --input ~{output_prefix}.concordance-input.txt \
             --threads $(nproc) \
+            ~{"--samples " + sample_map} \
             --output ~{output_prefix}.concordance-result
 
         # 2. INFO Evaluations
@@ -219,6 +227,7 @@ task FilterAndConcordance {
             --bins 0.00001 0.00002 0.00005 0.0001 0.0002 0.0005 0.001 0.002 0.005 0.01 0.02 0.05 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.95 0.99 0.995 0.999 1.0 \
             --input ~{output_prefix}.INFO.concordance-input.txt \
             --threads $(nproc) \
+            ~{"--samples " + sample_map} \
             --output ~{output_prefix}.INFO.concordance-result
     >>>
 
