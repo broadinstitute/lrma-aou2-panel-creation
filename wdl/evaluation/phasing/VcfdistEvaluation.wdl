@@ -33,6 +33,7 @@ workflow VcfdistEvaluation {
         Array[File] vcfdist_bed_files
         Array[String] labels_per_stratification
         String? vcfdist_extra_args
+        String? vcfdist_machine_type        # e.g. "c3d-highmem-4"; if unset, a custom VM is requested from cpu/memory as before
 
         String summarize_evaluations_docker
     }
@@ -71,7 +72,8 @@ workflow VcfdistEvaluation {
                 truth_vcf = SubsetSampleFromVcfTruth.single_sample_vcf[i],
                 bed_file = vcfdist_bed_files[j],
                 reference_fasta = reference_fasta,
-                extra_args = vcfdist_extra_args
+                extra_args = vcfdist_extra_args,
+                machine_type = vcfdist_machine_type
             }
         }
     }
@@ -173,6 +175,7 @@ task Vcfdist {
         File reference_fasta
         String? extra_args
         Int verbosity = 1
+        String? machine_type    # predefined machine type, e.g. "c3d-highmem-4"; overrides cpu and memory when set
         
         RuntimeAttr? runtime_attr_override
     }
@@ -221,6 +224,8 @@ task Vcfdist {
     }
     RuntimeAttr runtime_attr = select_first([runtime_attr_override, default_attr])
     runtime {
+        # when machine_type is set, predefinedMachineType overrides cpu and memory below; when unset, it is omitted
+        predefinedMachineType:  machine_type
         cpu:                    select_first([runtime_attr.cpu_cores,         default_attr.cpu_cores])
         memory:                 select_first([runtime_attr.mem_gb,            default_attr.mem_gb]) + " GiB"
         disks: "local-disk " +  select_first([runtime_attr.disk_gb,           default_attr.disk_gb]) + " " + select_first([runtime_attr.disk_type, default_attr.disk_type])
