@@ -221,7 +221,7 @@ task MergeVcfs {
     Int disk_gb = if length(vcfs_localize) > 0 then 10 + 2 * ceil(size(vcfs_localize, "GiB")) else 50
 
     command <<<
-        set -euox pipefail
+        set -euo pipefail
 
         if [ ~{length(vcfs_localize)} -gt 0 ]; then
             echo "Localizing files natively via Cromwell..."
